@@ -5,6 +5,7 @@ export type AiActionSourceSummary = {
   tasks: number;
   meetings: number;
   crmUpdates: number;
+  supportTickets: number;
   analyzing: number;
   needsClarification: number;
   pending: number;
@@ -26,6 +27,7 @@ export function createEmptyAiActionSourceSummary(): AiActionSourceSummary {
     tasks: 0,
     meetings: 0,
     crmUpdates: 0,
+    supportTickets: 0,
     analyzing: 0,
     needsClarification: 0,
     pending: 0,

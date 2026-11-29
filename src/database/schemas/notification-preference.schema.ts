@@ -27,6 +27,12 @@ export class NotificationPreference {
   @Prop({ default: true })
   productUpdates!: boolean;
 
+  @Prop({ default: true })
+  dailyBriefings!: boolean;
+
+  @Prop({ default: true })
+  attentionAlerts!: boolean;
+
   @Prop()
   updatedBy?: string;
 }

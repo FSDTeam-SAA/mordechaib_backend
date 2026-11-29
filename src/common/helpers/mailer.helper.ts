@@ -13,11 +13,18 @@ type MailerConfig = {
   from: string;
 };
 
+export type SendEmailAttachment = {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+};
+
 export type SendEmailInput = {
   to: string;
   subject: string;
   text: string;
   html?: string;
+  attachments?: SendEmailAttachment[];
 };
 
 let transporter: Transporter | undefined;
@@ -84,6 +91,7 @@ export async function sendEmail(
       subject: input.subject,
       text: input.text,
       ...(input.html ? { html: input.html } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     });
     return true;
   } catch (error: unknown) {

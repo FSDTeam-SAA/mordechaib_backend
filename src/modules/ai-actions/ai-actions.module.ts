@@ -13,6 +13,7 @@ import { AiActionsService } from './ai-actions.service';
 import { SourceAnalysesModule } from '../source-analyses/source-analyses.module';
 import { CrmModule } from '../crm/crm.module';
 import { ContactsModule } from '../contacts/contacts.module';
+import { SupportTicketsModule } from '../support-tickets/support-tickets.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { ContactsModule } from '../contacts/contacts.module';
     SourceAnalysesModule,
     CrmModule,
     ContactsModule,
+    SupportTicketsModule,
   ],
   controllers: [AiActionsController, SourceActionCenterController],
   providers: [AiActionsService, AiActionsRepository],

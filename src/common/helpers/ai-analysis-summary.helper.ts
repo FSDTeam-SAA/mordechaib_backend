@@ -70,12 +70,10 @@ export function normalizeAiAnalysisSummary(
     throw new Error('summary.text_summary must be a string');
   }
   const bullets = points((raw.bullet_point as unknown[] | undefined) ?? []);
-  const text = clean((raw.text_summary as string | undefined) ?? '');
-  if (text.length > MAX_SUMMARY_TEXT_CHARS) {
-    throw new Error(
-      `summary.text_summary exceeds ${MAX_SUMMARY_TEXT_CHARS} characters`,
-    );
-  }
+  const text = clean((raw.text_summary as string | undefined) ?? '').slice(
+    0,
+    MAX_SUMMARY_TEXT_CHARS,
+  );
   if (!text && !bullets.length) return undefined;
   return {
     text_summary: text || bullets.join(' ').slice(0, MAX_SUMMARY_TEXT_CHARS),

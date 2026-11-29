@@ -32,7 +32,9 @@ import { UsersService } from '../users/users.service';
 import { OrganizationsService } from '../organizations/organizations.service';
 import { AiActionsRepository } from './ai-actions.repository';
 import {
+  AiContactUpdateActionPayloadDto,
   AiMeetingActionPayloadDto,
+  AiSupportTicketActionPayloadDto,
   AiTaskActionPayloadDto,
 } from './dto/create-ai-action-proposal.dto';
 import { ListAiActionProposalsQueryDto } from './dto/list-ai-action-proposals-query.dto';
@@ -49,6 +51,9 @@ import { MeetingAnalysisInsightsService } from '../source-analyses/meeting-analy
 import { CrmRecordMutationsService } from '../crm/crm-record-mutations.service';
 import { UpdateCrmRecordActionDto } from '../crm/dto/update-crm-record-action.dto';
 import { ContactsService } from '../contacts/contacts.service';
+import { ContactNotesService } from '../contacts/contact-notes.service';
+import { CustomerNoteSource } from '../../common/enums/customer-note-source.enum';
+import { SupportTicketsService } from '../support-tickets/support-tickets.service';
 import {
   aiAnalysisSummaryText,
   normalizeAiAnalysisSummary,
@@ -97,6 +102,8 @@ export class AiActionsService {
     private readonly meetingInsights: MeetingAnalysisInsightsService,
     private readonly crmMutations: CrmRecordMutationsService,
     private readonly contacts: ContactsService,
+    private readonly contactNotes: ContactNotesService,
+    private readonly supportTickets: SupportTicketsService,
   ) {}
 
   /**
@@ -412,8 +419,13 @@ export class AiActionsService {
         summary.tasks += row.count;
       } else if (row._id.actionType === AiActionType.SCHEDULE_MEETING) {
         summary.meetings += row.count;
-      } else if (row._id.actionType === AiActionType.UPDATE_CRM_RECORD) {
+      } else if (
+        row._id.actionType === AiActionType.UPDATE_CRM_RECORD ||
+        row._id.actionType === AiActionType.UPDATE_CONTACT
+      ) {
         summary.crmUpdates += row.count;
+      } else if (row._id.actionType === AiActionType.CREATE_SUPPORT_TICKET) {
+        summary.supportTickets += row.count;
       }
       const statusKey = this.actionSummaryStatusKey(row._id.status);
       summary[statusKey] += row.count;
@@ -683,12 +695,34 @@ export class AiActionsService {
           type: AiActionTargetType.PLATFORM_MEETING,
           id: meeting.id,
         };
-      } else {
+      } else if (proposal.actionType === AiActionType.UPDATE_CONTACT) {
+        target = await this.executeContactUpdate(
+          proposal.organizationId,
+          creatorUserId,
+          payload as AiContactUpdateActionPayloadDto,
+        );
+      } else if (proposal.actionType === AiActionType.CREATE_SUPPORT_TICKET) {
+        const created = await this.supportTickets.createFromAiProposal(
+          proposal.organizationId,
+          creatorUserId,
+          payload as AiSupportTicketActionPayloadDto,
+          {
+            aiActionProposalId: proposalId,
+            proposedByAgent: proposal.proposedByAgent,
+            source: proposal.source,
+          },
+        );
+        target = { type: AiActionTargetType.SUPPORT_TICKET, id: created.id };
+      } else if (proposal.actionType === AiActionType.UPDATE_CRM_RECORD) {
         const record = await this.crmMutations.executeUpdate(
           proposal.organizationId,
           payload as UpdateCrmRecordActionDto,
         );
         target = { type: AiActionTargetType.CRM_RECORD, id: record.id };
+      } else {
+        throw new BadRequestException(
+          `Unsupported AI action type: ${String(proposal.actionType)}`,
+        );
       }
 
       const executed = await this.repository.markExecuted(
@@ -732,6 +766,33 @@ export class AiActionsService {
         .catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * UPDATE_CONTACT: the lead status first (re-applying it on a retry is
+   * harmless), then the AI note last, so a retried execution never logs the
+   * note twice.
+   */
+  private async executeContactUpdate(
+    organizationId: string,
+    userId: string,
+    payload: AiContactUpdateActionPayloadDto,
+  ): Promise<{ type: AiActionTargetType; id: string }> {
+    if (payload.leadStatus) {
+      await this.contacts.update(organizationId, userId, payload.customerId, {
+        leadStatus: payload.leadStatus,
+      });
+    }
+    if (payload.note?.trim()) {
+      await this.contactNotes.create(
+        organizationId,
+        userId,
+        payload.customerId,
+        { content: payload.note.trim() },
+        CustomerNoteSource.AI,
+      );
+    }
+    return { type: AiActionTargetType.CONTACT, id: payload.customerId };
   }
 
   private async storeAnalysisAction(
@@ -1261,23 +1322,22 @@ export class AiActionsService {
     | AiTaskActionPayloadDto
     | AiMeetingActionPayloadDto
     | UpdateCrmRecordActionDto
+    | AiContactUpdateActionPayloadDto
+    | AiSupportTicketActionPayloadDto
   > {
     const normalizedPayload = this.withEffectiveTimezone(
       actionType,
       payload,
       effectiveTimezone,
     );
-    const type =
-      actionType === AiActionType.CREATE_TASK
-        ? AiTaskActionPayloadDto
-        : actionType === AiActionType.SCHEDULE_MEETING
-          ? AiMeetingActionPayloadDto
-          : UpdateCrmRecordActionDto;
+    const type = this.payloadType(actionType);
     const instance = plainToInstance(
       type as new () =>
         | AiTaskActionPayloadDto
         | AiMeetingActionPayloadDto
-        | UpdateCrmRecordActionDto,
+        | UpdateCrmRecordActionDto
+        | AiContactUpdateActionPayloadDto
+        | AiSupportTicketActionPayloadDto,
       normalizedPayload,
     );
     const errors = await validate(instance, {
@@ -1290,21 +1350,23 @@ export class AiActionsService {
         errors: this.validationMessages(errors),
       });
     }
-    if (
-      (actionType === AiActionType.CREATE_TASK ||
-        actionType === AiActionType.SCHEDULE_MEETING) &&
-      (instance as AiTaskActionPayloadDto | AiMeetingActionPayloadDto)
-        .customerId
-    ) {
+    if (actionType === AiActionType.UPDATE_CONTACT) {
+      const update = instance as AiContactUpdateActionPayloadDto;
+      if (update.note !== undefined && !update.note.trim()) delete update.note;
+      if (!update.leadStatus && !update.note?.trim()) {
+        throw new BadRequestException(
+          'UPDATE_CONTACT payload requires leadStatus or note',
+        );
+      }
+    }
+    const customerId = (instance as { customerId?: string }).customerId;
+    if (actionType !== AiActionType.UPDATE_CRM_RECORD && customerId) {
       if (!organizationId) {
         throw new BadRequestException(
           `${actionType} customer validation requires organization context`,
         );
       }
-      await this.contacts.assertActiveIds(organizationId, [
-        (instance as AiTaskActionPayloadDto | AiMeetingActionPayloadDto)
-          .customerId!,
-      ]);
+      await this.contacts.assertActiveIds(organizationId, [customerId]);
     }
     if (actionType === AiActionType.SCHEDULE_MEETING) {
       const meeting = instance as AiMeetingActionPayloadDto;
@@ -1338,6 +1400,25 @@ export class AiActionsService {
       );
     }
     return instance;
+  }
+
+  private payloadType(actionType: AiActionType) {
+    switch (actionType) {
+      case AiActionType.CREATE_TASK:
+        return AiTaskActionPayloadDto;
+      case AiActionType.SCHEDULE_MEETING:
+        return AiMeetingActionPayloadDto;
+      case AiActionType.UPDATE_CRM_RECORD:
+        return UpdateCrmRecordActionDto;
+      case AiActionType.UPDATE_CONTACT:
+        return AiContactUpdateActionPayloadDto;
+      case AiActionType.CREATE_SUPPORT_TICKET:
+        return AiSupportTicketActionPayloadDto;
+      default:
+        throw new BadRequestException(
+          `Unsupported AI action type: ${String(actionType)}`,
+        );
+    }
   }
 
   private async validateChatPayload(
