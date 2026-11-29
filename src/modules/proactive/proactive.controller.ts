@@ -114,7 +114,12 @@ export class ProactiveController {
     const period = briefing.period as { start?: Date; timezone?: string } | undefined;
     const timezone = period?.timezone || profile?.timezone || organization?.timezone || 'UTC';
     const when = period?.start ? new Date(period.start) : new Date();
+    // Today's live "needs your attention" list (rule-based: instant, no AI call).
+    const attention = await this.attention
+      .report(org.id, { name: profile?.firstName, timezone }, { useAi: false })
+      .catch(() => null);
     const pdf = await this.pdf.render({
+      attention,
       organizationName: organization?.name,
       recipientName: profile ? `${profile.firstName} ${profile.lastName}`.trim() : undefined,
       dateLabel: new Intl.DateTimeFormat('en-US', { timeZone: timezone, dateStyle: 'full' }).format(when),

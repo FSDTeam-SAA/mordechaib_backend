@@ -144,7 +144,7 @@ export class AttentionSignalsService {
           urgency: task.priority === TaskPriority.HIGH ? 'IMPORTANT' : 'CAN_WAIT',
           stage: 'due-soon',
           title: `Due within a day: ${task.title}`,
-          detail: `Due ${task.dueDate!.toISOString()}, ${task.status.toLowerCase().replace('_', ' ')}.`,
+          detail: `Due ${this.day(task.dueDate!, true)}, ${task.status.toLowerCase().replace('_', ' ')}.`,
           recommendedAction: 'Confirm it is on track or move the deadline now.',
           actionUrl: `/tasks/${String(task._id)}`,
           dueAt: task.dueDate?.toISOString(),
@@ -211,8 +211,8 @@ export class AttentionSignalsService {
       return this.signal('PROPOSAL_STALE', 'CONTACT', contact._id, {
         urgency: days >= ATTENTION_RULES.proposalEscalateDays ? 'URGENT' : 'IMPORTANT',
         stage: `${stage}-${days >= ATTENTION_RULES.proposalEscalateDays ? '14d' : '7d'}`,
-        title: `${contact.name}${contact.company ? ` (${contact.company})` : ''} has been in ${stage} for ${days} days`,
-        detail: `No change on this customer since ${this.ago(days)}.`,
+        title: `${contact.name}${contact.company && contact.company !== contact.name ? ` (${contact.company})` : ''} has been in ${stage} for ${days} days`,
+        detail: `No change on this customer in ${days} days.`,
         recommendedAction:
           stage === 'proposal'
             ? 'Follow up on the proposal: ask for a decision or the open questions.'
@@ -254,7 +254,7 @@ export class AttentionSignalsService {
         title: pastClose
           ? `Deal past its close date: ${deal.name}`
           : `Deal has gone quiet: ${deal.name}`,
-        detail: `${value} in stage "${deal.providerStage}". Last CRM update ${this.ago(days)}${pastClose ? `; expected to close ${deal.closeDate!.toISOString().slice(0, 10)}` : ''}.`,
+        detail: `${value} in stage "${deal.providerStage}". Last CRM update ${this.ago(days)}${pastClose ? `; expected to close ${this.day(deal.closeDate!)}` : ''}.`,
         recommendedAction: pastClose
           ? 'Confirm the real close date with the customer and update the deal.'
           : 'Contact the customer to restart the conversation and log the next step.',
@@ -398,7 +398,7 @@ export class AttentionSignalsService {
         urgency: 'CAN_WAIT',
         stage: 'upcoming',
         title: `Meeting coming up: ${meeting.title}`,
-        detail: `Starts ${meeting.startsAt.toISOString()}.`,
+        detail: `Starts ${this.day(meeting.startsAt, true)} (UTC).`,
         recommendedAction: 'Ask Laura to prepare you: attendee history, open items, talking points.',
         actionUrl: '/calendar',
         dueAt: meeting.startsAt.toISOString(),
@@ -445,6 +445,16 @@ export class AttentionSignalsService {
 
   private days(now: Date, then: Date) {
     return Math.max(0, Math.floor((now.getTime() - new Date(then).getTime()) / DAY));
+  }
+
+  /** "Nov 25" (or "Nov 25, 3:00 PM"), UTC: signals are shared by users in different timezones. */
+  private day(value: Date, withTime = false) {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      month: 'short',
+      day: 'numeric',
+      ...(withTime ? { hour: 'numeric', minute: '2-digit' } : {}),
+    }).format(new Date(value));
   }
 
   private ago(days: number) {
