@@ -12,6 +12,15 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { AttentionService } from './attention.service';
 import { DailyBriefingService } from './daily-briefing.service';
 
+/**
+ * Schedules (6-field cron, seconds first). Overridable for staging and timer
+ * tests (e.g. every 30 seconds: PROACTIVE_BRIEFING_CRON with seconds field
+ * "star-slash-30" and the other five fields "*"). Read when the module
+ * loads, so set them before the app starts.
+ */
+const BRIEFING_CRON = process.env.PROACTIVE_BRIEFING_CRON?.trim() || '0 */10 * * * *';
+const MONITOR_CRON = process.env.PROACTIVE_MONITOR_CRON?.trim() || '0 5 * * * *';
+
 /** Most NEW alerts one organization can receive from a single monitor run. */
 const MAX_ALERTS_PER_RUN = 10;
 /** Signals considered per run (already-announced ones are skipped cheaply). */
@@ -39,7 +48,7 @@ export class ProactiveScheduler {
   }
 
   /** Request due morning briefings, then send the ones that are ready. */
-  @Cron('0 */10 * * * *')
+  @Cron(BRIEFING_CRON)
   async runDailyBriefings(now = new Date()) {
     if (!this.enabled || this.briefingRunning) return;
     this.briefingRunning = true;
@@ -58,7 +67,7 @@ export class ProactiveScheduler {
    * important becomes an in-app alert for owners/admins (urgent ones are
    * emailed too). Each item is announced once per escalation stage.
    */
-  @Cron('0 5 * * * *')
+  @Cron(MONITOR_CRON)
   async runAttentionMonitor(now = new Date()) {
     if (!this.enabled || this.monitorRunning) return;
     this.monitorRunning = true;

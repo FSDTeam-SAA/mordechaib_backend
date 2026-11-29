@@ -16,6 +16,10 @@ export type BriefingPdfInput = {
   attention?: AttentionReport | null;
 };
 
+const ISO_INSTANT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})\b/g;
+const MILLISECONDS = /\b(\d[\d,]*)\s?ms\b/g;
+const EMPTY_SECTION = /\b(not (been )?supplied|no supplied|no data|not available|unavailable|no records)\b/i;
+
 const URGENCY_LABEL: Record<string, string> = {
   URGENT: 'Urgent',
   IMPORTANT: 'Important',
@@ -26,6 +30,7 @@ const URGENCY_LABEL: Record<string, string> = {
 @Injectable()
 export class BriefingPdfService {
   render(input: BriefingPdfInput): Promise<Buffer> {
+    this.timezone = input.timezone;
     const document = new PDFDocument({
       size: 'A4',
       margins: { top: 48, right: 48, bottom: 48, left: 48 },
@@ -91,6 +96,13 @@ export class BriefingPdfService {
       const items = Array.isArray(section.items) ? (section.items as Obj[]) : [];
       const sectionSummary = this.text(section.summary);
       if (!items.length && !sectionSummary) continue;
+      // A section with no data is noise in a printed briefing: leave it out.
+      if (
+        section.availability === 'UNAVAILABLE' ||
+        (!items.length && EMPTY_SECTION.test(sectionSummary))
+      ) {
+        continue;
+      }
       this.heading(document, this.text(section.title) || 'Section');
       if (sectionSummary) this.body(document, sectionSummary);
       for (const item of items.slice(0, 15)) {
@@ -135,8 +147,40 @@ export class BriefingPdfService {
     }
   }
 
+  private timezone = 'UTC';
+
+  /** Owner-facing text: readable local dates, seconds instead of milliseconds. */
   private text(value: unknown) {
-    return typeof value === 'string' ? value.trim() : '';
+    if (typeof value !== 'string') return '';
+    return value
+      .replace(ISO_INSTANT, (match) => this.readableDate(match))
+      .replace(MILLISECONDS, (_m, ms: string) => {
+        const seconds = Number(ms.replace(/,/g, '')) / 1000;
+        return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
+      })
+      .trim();
+  }
+
+  private readableDate(iso: string) {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: this.timezone,
+      hour: 'numeric',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+    const hour = parts.find((p) => p.type === 'hour')?.value;
+    const minute = parts.find((p) => p.type === 'minute')?.value;
+    // End-of-day deadlines ("due by 23:59") read better as a plain date.
+    const dateOnly = hour === '23' && minute === '59';
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: this.timezone,
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      ...(dateOnly ? {} : { hour: 'numeric', minute: '2-digit' }),
+    }).format(date);
   }
 
   private value(value: unknown, unit: unknown) {
