@@ -52,9 +52,12 @@ export class AiChatTurnService {
     raw: unknown,
   ) {
     const response = this.validator.validate(raw, prepared.request);
-    const result = response.result;
-    let proposal: Record<string, unknown> | undefined;
-    if (result.type !== 'MESSAGE') {
+    // One message can prepare several drafts ("follow up with John, update his
+    // CRM, schedule a meeting"): every one becomes its own proposal, in order.
+    const results = response.results ?? [response.result];
+    const proposals: Record<string, unknown>[] = [];
+    for (const result of results) {
+      if (result.type === 'MESSAGE') continue;
       const clarification = result.type === 'CLARIFICATION';
       const draftId = clarification ? result.draft.id : result.draftId;
       const kind = clarification
@@ -65,23 +68,28 @@ export class AiChatTurnService {
             ? 'MEETING'
             : 'CRM_RECORD_UPDATE';
       const payload = clarification ? result.draft.payload : result.proposal;
-      proposal = await this.actions.ingestChatDraft(organizationId, {
-        conversationId: prepared.request.conversation.id,
-        draftId,
-        sourceMessageId,
-        actionType:
-          kind === 'TASK'
-            ? AiActionType.CREATE_TASK
-            : kind === 'MEETING'
-              ? AiActionType.SCHEDULE_MEETING
-              : AiActionType.UPDATE_CRM_RECORD,
-        proposedByAgent: response.reply.agent,
-        payload,
-        ...(clarification ? { clarificationQuestions: result.questions } : {}),
-        evidenceText: prepared.request.message.content,
-        effectiveTimezone: prepared.request.context.effectiveTimezone,
-      });
+      proposals.push(
+        await this.actions.ingestChatDraft(organizationId, {
+          conversationId: prepared.request.conversation.id,
+          draftId,
+          sourceMessageId,
+          actionType:
+            kind === 'TASK'
+              ? AiActionType.CREATE_TASK
+              : kind === 'MEETING'
+                ? AiActionType.SCHEDULE_MEETING
+                : AiActionType.UPDATE_CRM_RECORD,
+          proposedByAgent: response.reply.agent,
+          payload,
+          ...(clarification
+            ? { clarificationQuestions: result.questions }
+            : {}),
+          evidenceText: prepared.request.message.content,
+          effectiveTimezone: prepared.request.context.effectiveTimezone,
+        }),
+      );
     }
+    const proposal = proposals[0];
     // What the agent learned waits for the owner's review; never fails the turn.
     await this.memory.ingestFromChat(
       organizationId,
@@ -106,6 +114,7 @@ export class AiChatTurnService {
       source: { type: AiProposalSourceType.USER_MESSAGE, id: sourceMessageId },
       response,
       ...(proposal ? { proposal } : {}),
+      ...(proposals.length > 1 ? { proposals } : {}),
       assistantMessageId: String(assistantReply.message._id),
       assistantMessageCreated: assistantReply.created,
     };

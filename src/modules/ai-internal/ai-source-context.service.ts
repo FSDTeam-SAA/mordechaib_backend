@@ -34,6 +34,7 @@ import {
   boundedRows,
   createAiFact,
 } from '../../common/helpers/ai-fact.helper';
+import { aiAnalysisSummaryText } from '../../common/helpers/ai-analysis-summary.helper';
 
 type SourceType =
   | 'CALL_AUDIO'
@@ -627,7 +628,7 @@ export class AiSourceContextService {
                 ? (analysis.source as Record<string, unknown>).type
                 : undefined,
             source: analysis.source,
-            summary: boundedAiText(analysis.summary, 2000),
+            summary: boundedAiText(aiAnalysisSummaryText(analysis.summary), 2000),
             analyzedAt: aiIsoTimestamp(
               (analysis as unknown as Record<string, unknown>).updatedAt,
             ),

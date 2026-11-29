@@ -49,6 +49,10 @@ import { MeetingAnalysisInsightsService } from '../source-analyses/meeting-analy
 import { CrmRecordMutationsService } from '../crm/crm-record-mutations.service';
 import { UpdateCrmRecordActionDto } from '../crm/dto/update-crm-record-action.dto';
 import { ContactsService } from '../contacts/contacts.service';
+import {
+  aiAnalysisSummaryText,
+  normalizeAiAnalysisSummary,
+} from '../../common/helpers/ai-analysis-summary.helper';
 
 type StoredProposal = AiActionProposal & {
   _id: unknown;
@@ -124,7 +128,7 @@ export class AiActionsService {
           proposalAnalysis,
           options.conversationId,
           options.effectiveTimezone || organization.timezone,
-          analysis.summary,
+          aiAnalysisSummaryText(analysis.summary),
         ),
       ),
     );
@@ -1092,9 +1096,13 @@ export class AiActionsService {
     ) {
       throw new BadRequestException('AI returned an invalid analysis summary');
     }
-    const summary = analysis.summary?.trim();
-    if (summary && summary.length > 10_000) {
-      throw new BadRequestException('AI summary exceeds 10000 characters');
+    let summary: ReturnType<typeof normalizeAiAnalysisSummary>;
+    try {
+      summary = normalizeAiAnalysisSummary(analysis.summary);
+    } catch (error) {
+      throw new BadRequestException(
+        `AI returned an invalid analysis summary: ${(error as Error).message}`,
+      );
     }
     const derivedConfidence = actions.length
       ? actions.reduce((total, action) => total + action.confidence, 0) /

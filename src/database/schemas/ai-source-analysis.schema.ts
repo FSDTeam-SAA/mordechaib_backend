@@ -7,6 +7,7 @@ import {
   AiProposalSourceSchema,
   AiSentimentAnalysisSchema,
 } from './ai-action-proposal.schema';
+import type { AiStructuredSummary } from '../../common/helpers/ai-analysis-summary.helper';
 
 export type AiSourceAnalysisDocument = HydratedDocument<AiSourceAnalysis>;
 
@@ -54,8 +55,12 @@ export class AiSourceAnalysis {
   @Prop({ type: AiProposalSourceSchema, required: true })
   source!: AiProposalSource;
 
-  @Prop({ trim: true, maxlength: 10_000 })
-  summary?: string;
+  /**
+   * `{ text_summary, bullet_point[] }`. Analyses stored before the structured
+   * summary hold a plain string; read it through `aiAnalysisSummaryText`.
+   */
+  @Prop({ type: Object })
+  summary?: AiStructuredSummary | string;
 
   @Prop({ min: 0, max: 1 })
   overallConfidence?: number;

@@ -147,6 +147,77 @@ describe('AiChatTurnService', () => {
     );
   });
 
+  it('ingests every draft of a turn that prepared several pieces of work', async () => {
+    const task = {
+      type: 'TASK_PROPOSAL' as const,
+      draftId: 'chat-draft-task-message-1',
+      proposal: { title: 'Follow up with John' },
+    };
+    const meeting = {
+      type: 'CLARIFICATION' as const,
+      draft: {
+        id: 'chat-draft-meeting-message-1-2',
+        kind: 'MEETING' as const,
+        payload: { title: 'Meeting with John' },
+      },
+      questions: [
+        {
+          id: 'meeting-start-time',
+          field: 'startsAt',
+          question: 'When?',
+          inputType: 'datetime' as const,
+          required: true,
+        },
+      ],
+    };
+    const crm = {
+      type: 'CRM_RECORD_UPDATE_PROPOSAL' as const,
+      draftId: 'chat-draft-crm-message-1-3',
+      proposal: { provider: 'HUBSPOT', objectType: 'contacts', externalId: '7', properties: { phone: '1' } },
+    };
+    validator.validate.mockReturnValue({
+      schemaVersion: '1.0',
+      turnId: request.turnId,
+      conversationId: request.conversation.id,
+      inReplyToMessageId: messageId,
+      reply: { id: 'reply-multi', content: 'Three drafts are ready.', agent },
+      result: task,
+      results: [task, meeting, crm],
+    });
+    actions.ingestChatDraft
+      .mockResolvedValueOnce({ id: 'proposal-task' })
+      .mockResolvedValueOnce({ id: 'proposal-meeting' })
+      .mockResolvedValueOnce({ id: 'proposal-crm' });
+
+    const outcome = await service.process(organizationId, messageId);
+
+    expect(actions.ingestChatDraft).toHaveBeenCalledTimes(3);
+    expect(actions.ingestChatDraft).toHaveBeenNthCalledWith(
+      2,
+      organizationId,
+      expect.objectContaining({
+        draftId: 'chat-draft-meeting-message-1-2',
+        actionType: AiActionType.SCHEDULE_MEETING,
+        clarificationQuestions: meeting.questions,
+      }),
+    );
+    expect(actions.ingestChatDraft).toHaveBeenNthCalledWith(
+      3,
+      organizationId,
+      expect.objectContaining({
+        draftId: 'chat-draft-crm-message-1-3',
+        actionType: AiActionType.UPDATE_CRM_RECORD,
+      }),
+    );
+    expect(outcome.proposal).toEqual({ id: 'proposal-task' });
+    expect(outcome.proposals).toEqual([
+      { id: 'proposal-task' },
+      { id: 'proposal-meeting' },
+      { id: 'proposal-crm' },
+    ]);
+    expect(replies.persist).toHaveBeenCalledTimes(1);
+  });
+
   it('stores the memories the agent proposed for the owner to review', async () => {
     const proposed = [
       {
