@@ -32,6 +32,7 @@ import { SalesforceProvider } from './providers/salesforce.provider';
 import { CrmAiInternalController } from './crm-ai-internal.controller';
 import { AiServiceSecretGuard } from '../../common/guards/ai-service-secret.guard';
 import { CrmObjectRecordsController } from './crm-object-records.controller';
+import { CrmDealsController } from './crm-deals.controller';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { CrmObjectRecordsController } from './crm-object-records.controller';
     ]),
   ],
   controllers: [
+    CrmDealsController,
     CrmController,
     CrmConnectionsController,
     CrmSchemaController,

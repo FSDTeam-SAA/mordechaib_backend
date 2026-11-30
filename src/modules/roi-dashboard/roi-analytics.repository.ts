@@ -48,6 +48,7 @@ export class RoiAnalyticsRepository {
                   AiActionType.CREATE_TASK,
                   AiActionType.SCHEDULE_MEETING,
                   AiActionType.UPDATE_CRM_RECORD,
+                  AiActionType.UPDATE_CONTACT,
                 ],
               },
               executedAt: { $gte: seriesRange.from, $lt: seriesRange.to },

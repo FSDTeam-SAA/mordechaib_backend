@@ -22,6 +22,8 @@ import { validate } from 'class-validator';
 import { UpdateAiActionProposalDto } from './dto/update-ai-action-proposal.dto';
 import { CrmRecordMutationsService } from '../crm/crm-record-mutations.service';
 import { ContactsService } from '../contacts/contacts.service';
+import { ContactNotesService } from '../contacts/contact-notes.service';
+import { SupportTicketsService } from '../support-tickets/support-tickets.service';
 
 describe('AiActionsService analysis ingestion', () => {
   const organizationId = '66cc9bdfa847ea856c7b41d2';
@@ -62,7 +64,9 @@ describe('AiActionsService analysis ingestion', () => {
   const organizations = { findCurrent: jest.fn() };
   const sourceAnalyses = { upsert: jest.fn() };
   const auditLogs = { create: jest.fn() };
-  const contacts = { assertActiveIds: jest.fn() };
+  const contacts = { assertActiveIds: jest.fn(), update: jest.fn() };
+  const contactNotes = { create: jest.fn() };
+  const supportTickets = { createFromAiProposal: jest.fn() };
   const tasks = { createFromAiProposal: jest.fn() };
   const meetings = {
     createFromAiProposal: jest.fn(),
@@ -117,6 +121,8 @@ describe('AiActionsService analysis ingestion', () => {
       { persist: jest.fn() } as never,
       {} as CrmRecordMutationsService,
       contacts as unknown as ContactsService,
+      contactNotes as unknown as ContactNotesService,
+      supportTickets as unknown as SupportTicketsService,
     );
   });
 
@@ -191,6 +197,135 @@ describe('AiActionsService analysis ingestion', () => {
     );
     expect(tasks.createFromAiProposal.mock.calls[0][2]).not.toHaveProperty(
       'customerId',
+    );
+  });
+
+  it('executes an approved UPDATE_CONTACT: lead status first, then the AI note', async () => {
+    const proposalId = '66cc9bdfa847ea856c7b41d6';
+    const approved = {
+      _id: proposalId,
+      organizationId,
+      proposalId: 'source-call:crm-update-001',
+      actionType: AiActionType.UPDATE_CONTACT,
+      status: AiActionProposalStatus.APPROVED,
+      approvedByUserId: owner.id,
+      payload: {
+        customerId,
+        leadStatus: 'PROPOSAL',
+        note: 'Asked for a proposal for 20 seats by Friday.',
+      },
+      proposedByAgent: {
+        id: salesAgentId,
+        name: 'Sales Agent',
+        type: AgentType.SALES,
+      },
+    };
+    repository.approvePending.mockResolvedValue(approved);
+    repository.findById.mockResolvedValue(approved);
+    repository.claimApprovedForExecution.mockResolvedValue(approved);
+    repository.markExecuted.mockResolvedValue({
+      ...approved,
+      status: AiActionProposalStatus.EXECUTED,
+    });
+
+    await service.approve(organizationId, owner, proposalId);
+
+    expect(contacts.update).toHaveBeenCalledWith(
+      organizationId,
+      owner.id,
+      customerId,
+      { leadStatus: 'PROPOSAL' },
+    );
+    expect(contactNotes.create).toHaveBeenCalledWith(
+      organizationId,
+      owner.id,
+      customerId,
+      { content: 'Asked for a proposal for 20 seats by Friday.' },
+      'AI',
+    );
+    expect(contacts.update.mock.invocationCallOrder[0]).toBeLessThan(
+      contactNotes.create.mock.invocationCallOrder[0],
+    );
+    expect(repository.markExecuted).toHaveBeenCalledWith(
+      organizationId,
+      proposalId,
+      { type: 'CONTACT', id: customerId },
+    );
+  });
+
+  it('refuses to approve an UPDATE_CONTACT with neither a lead status nor a note', async () => {
+    const proposalId = '66cc9bdfa847ea856c7b41d7';
+    const pending = {
+      _id: proposalId,
+      organizationId,
+      proposalId: 'source-call:crm-update-002',
+      actionType: AiActionType.UPDATE_CONTACT,
+      status: AiActionProposalStatus.PENDING,
+      payload: { customerId, note: '   ' },
+      proposedByAgent: {
+        id: salesAgentId,
+        name: 'Sales Agent',
+        type: AgentType.SALES,
+      },
+    };
+    repository.findById.mockResolvedValue(pending);
+
+    await expect(
+      service.approve(organizationId, owner, proposalId),
+    ).rejects.toThrow('UPDATE_CONTACT payload requires leadStatus or note');
+    expect(repository.approvePending).not.toHaveBeenCalled();
+    expect(contactNotes.create).not.toHaveBeenCalled();
+    expect(contacts.update).not.toHaveBeenCalled();
+  });
+
+  it('executes an approved CREATE_SUPPORT_TICKET through the ticket service', async () => {
+    const proposalId = '66cc9bdfa847ea856c7b41d8';
+    const source = { type: 'CALL_TRANSCRIPT', id: 'RE123' };
+    const approved = {
+      _id: proposalId,
+      organizationId,
+      proposalId: 'source-call:ticket-001',
+      actionType: AiActionType.CREATE_SUPPORT_TICKET,
+      status: AiActionProposalStatus.APPROVED,
+      approvedByUserId: owner.id,
+      source,
+      payload: {
+        subject: 'Invoice charged twice',
+        description: 'The October invoice was charged twice.',
+        priority: 'HIGH',
+        customerId,
+      },
+      proposedByAgent: {
+        id: operationsAgentId,
+        name: 'Support Agent',
+        type: AgentType.SUPPORT,
+      },
+    };
+    repository.approvePending.mockResolvedValue(approved);
+    repository.findById.mockResolvedValue(approved);
+    repository.claimApprovedForExecution.mockResolvedValue(approved);
+    repository.markExecuted.mockResolvedValue({
+      ...approved,
+      status: AiActionProposalStatus.EXECUTED,
+    });
+    supportTickets.createFromAiProposal.mockResolvedValue({ id: 'ticket-1' });
+
+    await service.approve(organizationId, owner, proposalId);
+
+    expect(supportTickets.createFromAiProposal).toHaveBeenCalledWith(
+      organizationId,
+      owner.id,
+      expect.objectContaining({
+        subject: 'Invoice charged twice',
+        priority: 'HIGH',
+        customerId,
+      }),
+      expect.objectContaining({ aiActionProposalId: proposalId, source }),
+    );
+    expect(repository.markExecuted).toHaveBeenCalledWith(
+      organizationId,
+      proposalId,
+      { type: 'SUPPORT_TICKET', id: 'ticket-1' },
     );
   });
 
@@ -498,6 +633,7 @@ describe('AiActionsService analysis ingestion', () => {
       tasks: 2,
       meetings: 1,
       crmUpdates: 0,
+      supportTickets: 0,
       analyzing: 0,
       needsClarification: 1,
       pending: 2,

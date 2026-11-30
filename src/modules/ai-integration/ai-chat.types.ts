@@ -98,4 +98,10 @@ export type AiChatTurnResponse = {
         draftId: string;
         proposal: Record<string, unknown>;
       };
+  /**
+   * Every draft of a turn that prepared several ("follow up with John, update
+   * his CRM, schedule a meeting"); `result` is always `results[0]`. Absent when
+   * the turn produced one result.
+   */
+  results?: AiChatTurnResponse['result'][];
 };

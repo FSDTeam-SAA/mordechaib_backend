@@ -12,6 +12,8 @@ const DEFAULT_NOTIFICATIONS = {
   meetingReminders: true,
   weeklyRoiReports: true,
   productUpdates: true,
+  dailyBriefings: true,
+  attentionAlerts: true,
 };
 
 export type NotificationPreferencesView = typeof DEFAULT_NOTIFICATIONS & {
@@ -66,6 +68,14 @@ export class SettingsService {
       productUpdates: this.booleanPreference(
         preferences?.productUpdates,
         DEFAULT_NOTIFICATIONS.productUpdates,
+      ),
+      dailyBriefings: this.booleanPreference(
+        preferences?.dailyBriefings,
+        DEFAULT_NOTIFICATIONS.dailyBriefings,
+      ),
+      attentionAlerts: this.booleanPreference(
+        preferences?.attentionAlerts,
+        DEFAULT_NOTIFICATIONS.attentionAlerts,
       ),
     };
   }

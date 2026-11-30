@@ -253,7 +253,10 @@ export class RoiDashboardService {
         item.taskCreations += row.count;
       } else if (row.actionType === AiActionType.SCHEDULE_MEETING) {
         item.meetingSchedules += row.count;
-      } else if (row.actionType === AiActionType.UPDATE_CRM_RECORD) {
+      } else if (
+        row.actionType === AiActionType.UPDATE_CRM_RECORD ||
+        row.actionType === AiActionType.UPDATE_CONTACT
+      ) {
         item.crmUpdates += row.count;
       } else if (row.actionType === 'EMAIL_DRAFT') {
         item.emailDrafts += row.count;

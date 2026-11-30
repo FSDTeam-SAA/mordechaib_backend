@@ -34,6 +34,11 @@ import {
   boundedRows,
   createAiFact,
 } from '../../common/helpers/ai-fact.helper';
+import { aiAnalysisSummaryText } from '../../common/helpers/ai-analysis-summary.helper';
+import { CallLog } from '../../database/schemas/call-log.schema';
+import { CustomerContact } from '../../database/schemas/customer-contact.schema';
+import { CustomerContactStatus } from '../../common/enums/customer-contact-status.enum';
+import { normalizePhoneNumber } from '../../common/helpers/phone.helper';
 
 type SourceType =
   | 'CALL_AUDIO'
@@ -77,6 +82,10 @@ export class AiSourceContextService {
     private readonly platformMeetings: Model<PlatformMeeting>,
     @InjectModel(AiSourceAnalysis.name)
     private readonly sourceAnalyses: Model<AiSourceAnalysis>,
+    @InjectModel(CustomerContact.name)
+    private readonly customerContacts: Model<CustomerContact>,
+    @InjectModel(CallLog.name)
+    private readonly callLogs: Model<CallLog>,
     private readonly attachmentStorage: CloudinaryMessageAttachmentStorage,
     private readonly config: ConfigService,
   ) {}
@@ -229,7 +238,9 @@ export class AiSourceContextService {
         })
         .lean()
         .exec();
-      return this.toMeetingContext(sourceType, sourceId, meeting, transcript);
+      return this.withMeetingCustomers(
+        this.toMeetingContext(sourceType, sourceId, meeting, transcript),
+      );
     }
 
     if (sourceType === 'ZOOM_MEETING') {
@@ -245,11 +256,13 @@ export class AiSourceContextService {
           })
           .lean()
           .exec();
-        return this.toMeetingContext(
-          sourceType,
-          sourceId,
-          legacyMeeting,
-          transcript,
+        return this.withMeetingCustomers(
+          this.toMeetingContext(
+            sourceType,
+            sourceId,
+            legacyMeeting,
+            transcript,
+          ),
         );
       }
     }
@@ -271,9 +284,14 @@ export class AiSourceContextService {
       .lean()
       .exec();
     if (!recording) throw new NotFoundException('Call source not found');
+    const customers = await this.callCustomers(
+      recording.organizationId,
+      recording.callSid,
+    );
     return {
       organizationId: recording.organizationId,
       source: { type: sourceType, id: sourceId },
+      customers,
       occurredAt: (recording as { createdAt?: Date }).createdAt,
       call: {
         callSid: recording.callSid,
@@ -290,6 +308,80 @@ export class AiSourceContextService {
             segments: recording.transcriptSegments || [],
           }
         : null,
+    };
+  }
+
+  /**
+   * The Noltra customers a call or meeting is about, so the AI can ground a
+   * CRM update or support ticket to a real contact id instead of guessing.
+   * Calls: the contact already linked to the call log, else the active
+   * contact whose phone is the other party's number. Meetings: active
+   * contacts whose name exactly matches a transcript speaker.
+   */
+  private async callCustomers(organizationId: string, callSid?: string) {
+    if (!callSid) return [];
+    const log = await this.callLogs
+      .findOne({ organizationId, callSid })
+      .lean()
+      .exec();
+    if (!log) return [];
+    if (log.contactId && isValidObjectId(log.contactId)) {
+      const linked = await this.customerContacts
+        .find({
+          _id: log.contactId,
+          organizationId,
+          status: CustomerContactStatus.ACTIVE,
+        })
+        .limit(1)
+        .lean()
+        .exec();
+      if (linked.length) return linked.map((c) => this.customerSummary(c));
+    }
+    const otherParty =
+      log.direction === 'OUTBOUND' ? log.toNumber : log.fromNumber;
+    if (!otherParty) return [];
+    const phone = normalizePhoneNumber(otherParty);
+    const matches = await this.customerContacts
+      .find({ organizationId, status: CustomerContactStatus.ACTIVE, phone })
+      .limit(3)
+      .lean()
+      .exec();
+    return matches.map((c) => this.customerSummary(c));
+  }
+
+  private async withMeetingCustomers<
+    T extends { organizationId: string; participantNames: string[] },
+  >(context: T) {
+    const { participantNames, ...rest } = context;
+    const names = participantNames
+      .map((name) => name.trim())
+      .filter((name) => name.length >= 2)
+      .slice(0, 20);
+    if (!names.length) return { ...rest, customers: [] };
+    const escaped = names.map(
+      (name) =>
+        new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+    );
+    const matches = await this.customerContacts
+      .find({
+        organizationId: context.organizationId,
+        status: CustomerContactStatus.ACTIVE,
+        name: { $in: escaped },
+      })
+      .limit(10)
+      .lean()
+      .exec();
+    return { ...rest, customers: matches.map((c) => this.customerSummary(c)) };
+  }
+
+  private customerSummary(contact: CustomerContact & { _id: unknown }) {
+    return {
+      id: String(contact._id),
+      name: contact.name,
+      ...(contact.email ? { email: contact.email } : {}),
+      ...(contact.phone ? { phone: contact.phone } : {}),
+      ...(contact.company ? { company: contact.company } : {}),
+      leadStatus: contact.leadStatus,
     };
   }
 
@@ -627,7 +719,7 @@ export class AiSourceContextService {
                 ? (analysis.source as Record<string, unknown>).type
                 : undefined,
             source: analysis.source,
-            summary: boundedAiText(analysis.summary?.text_summary, 2000),
+            summary: boundedAiText(aiAnalysisSummaryText(analysis.summary), 2000),
             analyzedAt: aiIsoTimestamp(
               (analysis as unknown as Record<string, unknown>).updatedAt,
             ),
@@ -678,6 +770,7 @@ export class AiSourceContextService {
     ];
     return {
       organizationId: String(meeting.organizationId),
+      participantNames: participants,
       requesterUserId:
         typeof meeting.createdByUserId === 'string'
           ? meeting.createdByUserId

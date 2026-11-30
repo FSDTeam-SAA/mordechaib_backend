@@ -44,6 +44,7 @@ import {
   ExecutiveBriefingFacts,
   PreparedExecutiveBriefing,
 } from './executive-briefing.types';
+import { aiAnalysisSummaryText } from '../../common/helpers/ai-analysis-summary.helper';
 
 const FACT_LIMITS = {
   tasks: 100,
@@ -379,7 +380,7 @@ export class ExecutiveBriefingFactsService {
             ? (analysis.source as Record<string, unknown>).type
             : undefined,
         source: analysis.source,
-        summary: boundedAiText(analysis.summary?.text_summary, 5_000),
+        summary: boundedAiText(aiAnalysisSummaryText(analysis.summary), 5_000),
         analyzedAt: aiIsoTimestamp(
           (analysis as unknown as Record<string, unknown>).updatedAt,
         ),
