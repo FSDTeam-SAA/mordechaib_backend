@@ -192,11 +192,17 @@ export class AiChatContextService {
 
   private pendingDrafts(proposals: Array<Record<string, unknown>>) {
     return proposals
-      .filter((proposal) =>
-        [
-          AiActionProposalStatus.NEEDS_CLARIFICATION,
-          AiActionProposalStatus.PENDING,
-        ].includes(proposal.status as AiActionProposalStatus),
+      .filter(
+        (proposal) =>
+          [
+            AiActionProposalStatus.NEEDS_CLARIFICATION,
+            AiActionProposalStatus.PENDING,
+          ].includes(proposal.status as AiActionProposalStatus) &&
+          [
+            AiActionType.CREATE_TASK,
+            AiActionType.SCHEDULE_MEETING,
+            AiActionType.UPDATE_CRM_RECORD,
+          ].includes(proposal.actionType as AiActionType),
       )
       .map((proposal) => ({
         id: String(proposal.chatDraftId || proposal.proposalId),

@@ -4,6 +4,7 @@ import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { PlatformAdminGuard } from '../../common/guards/platform-admin.guard';
 import { OrganizationsAdminController } from './organizations-admin.controller';
 import { OrganizationsAdminService } from './organizations-admin.service';
+import { OrgTeamService } from '../org-team/org-team.service';
 
 describe('Organizations Admin OpenAPI contract', () => {
   let app: INestApplication;
@@ -24,6 +25,8 @@ describe('Organizations Admin OpenAPI contract', () => {
             changePlan: jest.fn(),
           },
         },
+        // The controller also exposes organization team routes.
+        { provide: OrgTeamService, useValue: {} },
       ],
     }).compile();
 

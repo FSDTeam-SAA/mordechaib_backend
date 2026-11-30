@@ -29,6 +29,7 @@ export class ContactNotesService {
     userId: string,
     contactId: string,
     input: CreateContactNoteDto,
+    source: CustomerNoteSource = CustomerNoteSource.MANUAL,
   ) {
     this.assertId(contactId, 'contactId');
     await this.contacts.assertActiveIds(organizationId, [contactId]);
@@ -38,7 +39,7 @@ export class ContactNotesService {
       contactId,
       createdByUserId: userId,
       content,
-      source: CustomerNoteSource.MANUAL,
+      source,
       revision: 1,
     });
     await this.audit(organizationId, userId, 'CUSTOMER_NOTE_CREATED', note, {

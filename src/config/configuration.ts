@@ -176,6 +176,28 @@ export default () => {
     300_000,
     'AI_CHAT_STREAM_TIMEOUT_MS',
   );
+  const proactiveEnabled = booleanValue(
+    process.env.PROACTIVE_ENABLED,
+    true,
+  );
+  const dailyBriefingHour = Number(process.env.DAILY_BRIEFING_HOUR ?? 8);
+  if (
+    !Number.isInteger(dailyBriefingHour) ||
+    dailyBriefingHour < 0 ||
+    dailyBriefingHour > 23
+  ) {
+    throw new Error('DAILY_BRIEFING_HOUR must be an integer from 0 to 23');
+  }
+  const aiKnowledgeTimeoutMs = positiveInteger(
+    process.env.AI_KNOWLEDGE_TIMEOUT_MS,
+    180_000,
+    'AI_KNOWLEDGE_TIMEOUT_MS',
+  );
+  const aiAttentionTimeoutMs = positiveInteger(
+    process.env.AI_ATTENTION_TIMEOUT_MS,
+    30_000,
+    'AI_ATTENTION_TIMEOUT_MS',
+  );
   const aiChatStreamPath =
     process.env.AI_CHAT_STREAM_PATH?.trim() || '/api/v1/ai/chat';
   if (!aiChatStreamPath.startsWith('/')) {
@@ -565,6 +587,15 @@ export default () => {
       chatStreamTimeoutMs: aiChatStreamTimeoutMs,
       chatStreamPath: aiChatStreamPath,
       briefingPollAfterMs: aiBriefingPollAfterMs,
+      attentionTimeoutMs: aiAttentionTimeoutMs,
+      knowledgeTimeoutMs: aiKnowledgeTimeoutMs,
+    },
+
+    proactive: {
+      /** Daily briefings + attention alerts (Laura's proactive monitor). */
+      enabled: proactiveEnabled,
+      /** Local hour (each user's timezone) when the daily briefing is prepared. */
+      dailyBriefingHour,
     },
 
     revenueAnalytics: {

@@ -8,6 +8,10 @@ export enum AiActionType {
   CREATE_TASK = 'CREATE_TASK',
   SCHEDULE_MEETING = 'SCHEDULE_MEETING',
   UPDATE_CRM_RECORD = 'UPDATE_CRM_RECORD',
+  /** Noltra's own lightweight CRM: lead status and/or an AI note on a contact. */
+  UPDATE_CONTACT = 'UPDATE_CONTACT',
+  /** A support ticket for one of the organization's own customers. */
+  CREATE_SUPPORT_TICKET = 'CREATE_SUPPORT_TICKET',
 }
 
 export enum AiActionProposalStatus {
@@ -34,6 +38,8 @@ export enum AiActionTargetType {
   PLATFORM_MEETING = 'PLATFORM_MEETING',
   CALENDAR_EVENT = 'CALENDAR_EVENT',
   CRM_RECORD = 'CRM_RECORD',
+  CONTACT = 'CONTACT',
+  SUPPORT_TICKET = 'SUPPORT_TICKET',
 }
 
 @Schema({ _id: false })

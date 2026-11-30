@@ -50,6 +50,9 @@ import { AdminMeetingCalendarModule } from './modules/admin-meeting-calendar/adm
 import { BusinessMemoryModule } from './modules/business-memory/business-memory.module';
 import { OrgTeamModule } from './modules/org-team/org-team.module';
 import { RevenueAnalyticsModule } from './modules/revenue-analytics/revenue-analytics.module';
+import { SupportTicketsModule } from './modules/support-tickets/support-tickets.module';
+import { ProactiveModule } from './modules/proactive/proactive.module';
+import { KnowledgeBaseModule } from './modules/knowledge-base/knowledge-base.module';
 
 @Module({
   imports: [
@@ -82,6 +85,9 @@ import { RevenueAnalyticsModule } from './modules/revenue-analytics/revenue-anal
     MessagesModule,
     SettingsModule,
     AiActionsModule,
+    SupportTicketsModule,
+    ProactiveModule,
+    KnowledgeBaseModule,
     AiIntegrationModule,
     AgentsModule,
     CallIntelligenceModule,

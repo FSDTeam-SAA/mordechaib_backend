@@ -24,4 +24,12 @@ export class UpdateNotificationPreferencesDto {
   @IsBoolean()
   @IsOptional()
   productUpdates?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  dailyBriefings?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  attentionAlerts?: boolean;
 }

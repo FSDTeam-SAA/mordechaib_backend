@@ -35,6 +35,7 @@ export class AiChatResponseValidator {
       );
     }
     const result = this.result(response.result);
+    const results = this.results(response.results);
     return {
       schemaVersion: '1.0',
       turnId: request.turnId,
@@ -42,7 +43,37 @@ export class AiChatResponseValidator {
       inReplyToMessageId: request.message.id,
       reply: { id: replyId, content, agent },
       result,
+      ...(results ? { results } : {}),
     };
+  }
+
+  /**
+   * A turn that prepared several pieces of work lists every draft in `results`
+   * (at most six, each validated like `result`). Absent or a single entry means
+   * `result` is the whole turn.
+   */
+  private results(value: unknown): AiChatTurnResponse['result'][] | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (!Array.isArray(value) || value.length > 6) {
+      throw new BadRequestException('Invalid chat results list');
+    }
+    const results = value.map((item) => this.result(item));
+    const draftIds = results.map((item) =>
+      item.type === 'MESSAGE'
+        ? undefined
+        : item.type === 'CLARIFICATION'
+          ? item.draft.id
+          : item.draftId,
+    );
+    if (
+      draftIds.some((id) => id === undefined) ||
+      new Set(draftIds).size !== draftIds.length
+    ) {
+      throw new BadRequestException(
+        'Chat results must be distinct drafts, not messages',
+      );
+    }
+    return results.length > 1 ? results : undefined;
   }
 
   private result(value: unknown): AiChatTurnResponse['result'] {

@@ -10,7 +10,10 @@ import {
   NotificationEmailStatus,
   NotificationType,
 } from '../../common/enums/notification-type.enum';
-import { sendEmail } from '../../common/helpers/mailer.helper';
+import {
+  sendEmail,
+  SendEmailAttachment,
+} from '../../common/helpers/mailer.helper';
 import {
   NotificationPreferencesView,
   SettingsService,
@@ -25,6 +28,8 @@ type PreferenceKey = keyof Pick<
   | 'meetingReminders'
   | 'weeklyRoiReports'
   | 'productUpdates'
+  | 'dailyBriefings'
+  | 'attentionAlerts'
 >;
 
 type DeliveryInput = {
@@ -39,6 +44,28 @@ type DeliveryInput = {
   actionUrl?: string;
   metadata?: Record<string, unknown>;
   dedupeKey: string;
+  /** Overrides the standard email body (e.g. the daily briefing). */
+  emailBody?: { text: string; html: string; subject?: string };
+  attachments?: () => Promise<SendEmailAttachment[]>;
+};
+
+export type BriefingRecipient = {
+  _id: unknown;
+  organizationId: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+};
+
+export type AttentionNotice = {
+  kind: string;
+  urgency: 'URGENT' | 'IMPORTANT' | 'CAN_WAIT';
+  headline: string;
+  why: string;
+  recommendedAction?: string;
+  actionUrl?: string;
+  entityId: string;
+  stage: string;
 };
 
 @Injectable()
@@ -186,6 +213,84 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * Laura's morning briefing: one in-app notification and one email per user
+   * per local day (dedupeKey), with the PDF attached when it can be built.
+   */
+  async notifyDailyBriefing(
+    user: BriefingRecipient,
+    briefing: {
+      briefingId: string;
+      dateKey: string;
+      title: string;
+      message: string;
+      emailText: string;
+      emailHtml: string;
+      pdf?: () => Promise<Buffer>;
+    },
+  ) {
+    return this.deliver({
+      organizationId: user.organizationId,
+      userId: String(user._id),
+      email: user.email,
+      recipientName: this.userName(user),
+      type: NotificationType.DAILY_BRIEFING,
+      preference: 'dailyBriefings',
+      title: briefing.title,
+      message: briefing.message,
+      actionUrl: briefing.briefingId
+        ? `/chief-of-staff/briefings/${briefing.briefingId}`
+        : '/chief-of-staff',
+      metadata: { briefingId: briefing.briefingId, dateKey: briefing.dateKey },
+      dedupeKey: `DAILY_BRIEFING:${briefing.dateKey}:${String(user._id)}`,
+      emailBody: { text: briefing.emailText, html: briefing.emailHtml },
+      attachments: briefing.pdf
+        ? async () => [
+            {
+              filename: `laura-briefing-${briefing.dateKey}.pdf`,
+              content: await briefing.pdf!(),
+              contentType: 'application/pdf',
+            },
+          ]
+        : undefined,
+    });
+  }
+
+  /**
+   * One alert per item and stage: the same overdue task is announced once
+   * when it becomes overdue and once more if it escalates, never every hour.
+   */
+  /** Resolves true when this alert is new (not already sent for this stage). */
+  async notifyAttention(
+    user: BriefingRecipient,
+    notice: AttentionNotice,
+  ): Promise<boolean> {
+    const { created } = await this.deliverWithStatus({
+      organizationId: user.organizationId,
+      userId: String(user._id),
+      email: notice.urgency === 'URGENT' ? user.email : undefined,
+      recipientName: this.userName(user),
+      type: NotificationType.ATTENTION_ALERT,
+      preference: 'attentionAlerts',
+      title: notice.headline,
+      message: [notice.why, notice.recommendedAction]
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, 2_000),
+      actionUrl: notice.actionUrl,
+      metadata: {
+        kind: notice.kind,
+        urgency: notice.urgency,
+        entityId: notice.entityId,
+        ...(notice.recommendedAction
+          ? { recommendedAction: notice.recommendedAction }
+          : {}),
+      },
+      dedupeKey: `ATTENTION:${notice.kind}:${notice.entityId}:${notice.stage}:${String(user._id)}`,
+    });
+    return created;
+  }
+
   async publishProductUpdate(
     dto: PublishProductUpdateDto,
     publishedBy: string,
@@ -224,6 +329,10 @@ export class NotificationsService {
   }
 
   private async deliver(input: DeliveryInput) {
+    return (await this.deliverWithStatus(input)).record;
+  }
+
+  private async deliverWithStatus(input: DeliveryInput) {
     const preferences = await this.settings.getNotifications(input.userId);
     const categoryEnabled = preferences[input.preference];
     const inAppVisible = categoryEnabled && preferences.inAppNotifications;
@@ -245,14 +354,26 @@ export class NotificationsService {
         : NotificationEmailStatus.SKIPPED,
     });
     if (!reservation.created || !shouldEmail || !input.email) {
-      return reservation.record;
+      return { record: reservation.record, created: reservation.created };
     }
 
     try {
+      let attachments: SendEmailAttachment[] | undefined;
+      if (input.attachments) {
+        attachments = await input.attachments().catch((error: unknown) => {
+          this.logger.warn(
+            `Notification attachment skipped: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return undefined;
+        });
+      }
       const sent = await sendEmail(this.config, {
         to: input.email,
-        subject: input.title,
-        ...this.emailContent(input),
+        subject: input.emailBody?.subject ?? input.title,
+        ...(input.emailBody
+          ? { text: input.emailBody.text, html: input.emailBody.html }
+          : this.emailContent(input)),
+        ...(attachments?.length ? { attachments } : {}),
       });
       await this.repository.updateEmailResult(
         String(reservation.record!._id),
@@ -270,7 +391,7 @@ export class NotificationsService {
       );
       this.logger.warn(`Notification email failed: ${message}`);
     }
-    return reservation.record;
+    return { record: reservation.record, created: reservation.created };
   }
 
   private emailContent(input: DeliveryInput) {
